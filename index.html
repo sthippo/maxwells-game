@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Maxwell's Game</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            background-color: #1a1a1a;
+            font-family: Arial, sans-serif;
+            color: #fff;
+        }
+
+        h1 {
+            margin-bottom: 40px;
+            font-size: 2.5em;
+        }
+
+        .game-rows {
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+            width: 100%;
+            max-width: 1000px;
+        }
+
+        .row {
+            display: flex;
+            justify-content: center;
+            gap: 20px;
+            flex-wrap: wrap;
+        }
+
+        .component-card {
+            background-color: #333;
+            border: 2px solid #555;
+            border-radius: 10px;
+            padding: 20px;
+            min-width: 150px;
+            text-align: center;
+        }
+
+        .component-title {
+            font-size: 1.2em;
+            font-weight: bold;
+            margin-bottom: 10px;
+            color: #4CAF50;
+        }
+
+        .component-points {
+            font-size: 1.5em;
+            margin-bottom: 15px;
+        }
+
+        .player-buttons {
+            display: flex;
+            gap: 10px;
+            justify-content: center;
+        }
+
+        .component-button {
+            width: 50px;
+            height: 50px;
+            font-size: 1.2em;
+            font-weight: bold;
+            border: 2px solid #fff;
+            background-color: #555;
+            color: #fff;
+            cursor: pointer;
+            border-radius: 8px;
+            transition: all 0.2s;
+        }
+
+        .component-button:hover {
+            background-color: #777;
+            transform: scale(1.05);
+        }
+
+        .component-button:active {
+            background-color: #999;
+            transform: scale(0.95);
+        }
+
+        .component-button:disabled {
+            background-color: #222;
+            border-color: #444;
+            color: #666;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .component-button:disabled:hover {
+            background-color: #222;
+            transform: none;
+        }
+
+        .dead-player {
+            opacity: 0.5;
+            border-color: #888;
+        }
+
+        .dead-player .component-title {
+            color: #888;
+        }
+    </style>
+</head>
+<body>
+    <div class="game-container"></div>
+
+    <script>
+        const POINT_SOURCE_MIN = 1;
+        const POINT_SOURCE_MAX = 6;
+        const START_POINTS = 6;
+        const ENTROPY = -4;
+
+        class PointSource {
+            constructor(name) {
+                this.name = name;
+                this.points = 0;
+            }
+
+            generatePoints() {
+                this.points = Math.floor(Math.random() * (POINT_SOURCE_MAX - POINT_SOURCE_MIN + 1)) + POINT_SOURCE_MIN;
+            }
+
+            getPoints() {
+                return this.points;
+            }
+        }
+
+        class Player {
+            constructor(name) {
+                this.name = name;
+                this.points = START_POINTS;
+                this.pointSource = null;
+            }
+
+            isAlive() {
+                return this.points > 0;
+            }
+
+            addPoints(value) {
+                if (!this.isAlive()) {
+                    return;
+                }
+                this.points += value;
+            }
+
+            selectPointSource() {
+                throw new Error('selectPointSource is abstract and must be implemented by subclasses');
+            }
+
+            update() {
+                const points = this.pointSource.getPoints();
+                this.addPoints(points);
+                this.addPoints(ENTROPY);
+            }
+        }
+
+        const POINT_SOURCE_A = new PointSource("A");
+        const POINT_SOURCE_B = new PointSource("B");
+
+        class DeterministicPlayer extends Player {
+            selectPointSource() {
+                this.pointSource = POINT_SOURCE_A;
+            }
+        }
+
+        class RandomPlayer extends Player {
+            selectPointSource() {
+                this.pointSource = Math.random() < 0.5 ? POINT_SOURCE_A : POINT_SOURCE_B;
+            }
+        }
+
+        class UserPlayer extends Player {
+            constructor(name) {
+                super(name);
+                this.pendingResolve = null;
+                this.buttonsEnabled = false;
+            }
+
+            selectPointSource() {
+                this.buttonsEnabled = true;
+                renderUI(); // Update UI to show enabled buttons
+                return new Promise((resolve) => {
+                    this.pendingResolve = resolve;
+                });
+            }
+
+            handleButtonPress(pointSource) {
+                if (this.pendingResolve && this.buttonsEnabled) {
+                    this.pointSource = pointSource;
+                    this.buttonsEnabled = false;
+                    renderUI(); // Update UI to show disabled buttons
+                    this.pendingResolve();
+                    this.pendingResolve = null;
+                }
+            }
+        }
+
+
+        const pointSources = [POINT_SOURCE_A, POINT_SOURCE_B];
+        const players = [
+            new DeterministicPlayer("Deterministic"),
+            new RandomPlayer("Random"),
+            new UserPlayer("User")
+        ];
+
+        function createPointSourceUI(pointSource) {
+            const card = document.createElement('div');
+            card.className = 'component-card';
+            
+            const pointsDisplay = pointSource.points === 0 ? '' : `<div class="component-points">${pointSource.points} points</div>`;
+            
+            card.innerHTML = `
+                <div class="component-title">${pointSource.name}</div>
+                ${pointsDisplay}
+            `;
+            return card;
+        }
+
+        function createPlayerUI(player) {
+            const card = document.createElement('div');
+            card.className = `component-card ${!player.isAlive() ? 'dead-player' : ''}`;
+            
+            let buttonsHTML = '';
+            if (player instanceof UserPlayer) {
+                const disabled = !player.buttonsEnabled || !player.isAlive() ? 'disabled' : '';
+                buttonsHTML = `
+                    <div class="player-buttons">
+                        <button class="component-button" onclick="handleUserPlayerButton('${player.name}', 'A')" ${disabled}>A</button>
+                        <button class="component-button" onclick="handleUserPlayerButton('${player.name}', 'B')" ${disabled}>B</button>
+                    </div>
+                `;
+            }
+            
+            const pointsDisplay = player.points <= 0 ? '💀' : `${player.points} points`;
+            
+            card.innerHTML = `
+                <div class="component-title">${player.name}</div>
+                <div class="component-points">${pointsDisplay}</div>
+                ${buttonsHTML}
+            `;
+            return card;
+        }
+
+        function renderUI() {
+            const gameContainer = document.querySelector('.game-container');
+            gameContainer.innerHTML = `
+                <h1>Maxwell's Game</h1>
+                <div class="game-rows">
+                    <div class="row" id="pointSourceRow"></div>
+                    <div class="row" id="playerRow"></div>
+                </div>
+            `;
+            
+            const pointSourceRow = document.getElementById('pointSourceRow');
+            const playerRow = document.getElementById('playerRow');
+            
+            pointSources.forEach(pointSource => {
+                pointSourceRow.appendChild(createPointSourceUI(pointSource));
+            });
+            
+            players.forEach(player => {
+                playerRow.appendChild(createPlayerUI(player));
+            });
+        }
+
+        function handleUserPlayerButton(playerName, button) {
+            const player = players.find(p => p.name === playerName);
+            if (player instanceof UserPlayer && player.buttonsEnabled) {
+                const pointSource = button === 'A' ? POINT_SOURCE_A : POINT_SOURCE_B;
+                player.handleButtonPress(pointSource);
+            }
+        }
+
+        async function gameCycle() {
+            // Phase 1: Generate points for each PointSource
+            pointSources.forEach(pointSource => {
+                pointSource.generatePoints();
+            });
+
+            // Update UI after Phase 1 so users can see point values
+            renderUI();
+
+            // Phase 2: Select point source for each Player
+            const selectPromises = players.map(async (player) => {
+                if (player.isAlive()) {
+                    await player.selectPointSource();
+                }
+            });
+            await Promise.all(selectPromises);
+
+            // Phase 3: Update each Player
+            players.forEach(player => {
+                if (player.isAlive() && player.pointSource) {
+                    player.update();
+                }
+            });
+
+            // Update UI after cycle
+            renderUI();
+        }
+
+        let gameRunning = false;
+
+        function startGame() {
+            gameRunning = true;
+            runGameLoop();
+        }
+
+        async function runGameLoop() {
+            while (gameRunning && players.some(player => player.isAlive())) {
+                await gameCycle();
+                
+                // Add a small delay between cycles
+                await new Promise(resolve => setTimeout(resolve, 1000));
+            }
+            
+            if (!players.some(player => player.isAlive())) {
+                console.log('Game Over - All players died');
+                gameRunning = false;
+            }
+        }
+
+        function stopGame() {
+            gameRunning = false;
+        }
+
+        // Add space key to start/stop game
+        document.addEventListener('keydown', (event) => {
+            if (event.code === 'Space') {
+                event.preventDefault();
+                if (!gameRunning) {
+                    startGame();
+                } else {
+                    stopGame();
+                }
+                return;
+            }
+
+            // Existing keyboard handling for UserPlayer
+            const userPlayer = players.find(p => p instanceof UserPlayer);
+            if (userPlayer && userPlayer.buttonsEnabled) {
+                if (event.key.toLowerCase() === 'a') {
+                    userPlayer.handleButtonPress(POINT_SOURCE_A);
+                } else if (event.key.toLowerCase() === 'b') {
+                    userPlayer.handleButtonPress(POINT_SOURCE_B);
+                }
+            }
+        });
+
+        renderUI();
+        console.log('Press Space to start the game, A/B keys to make choices for User player');
+    </script>
+</body>
+</html>
